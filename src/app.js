@@ -38,6 +38,11 @@ function scaleOf(list) {
   if (list && typeof list.min === "number" && typeof list.max === "number" && list.max > list.min) return [list.min, list.max];
   return (list && OLD_SCALES[list.id]) || [1, 5];
 }
+// Lists can ask where you had it. Pizza was made before that choice existed, so it is turned on here.
+const OLD_WHERE = { list4: true };
+function hasWhere(list) {
+  return !!list && (typeof list.hasWhere === "boolean" ? list.hasWhere : !!OLD_WHERE[list.id]);
+}
 function listOf(d) {
   return data.lists.find((l) => l.id === d.listId) || null;
 }
@@ -207,7 +212,7 @@ function renderHome() {
   const q = ui.query.trim().toLowerCase();
   let drinks = data.drinks.filter((d) => d.listId === list.id);
   if (q) {
-    drinks = drinks.filter((d) => [d.name, d.flavor, d.vibe, ...Object.values(d.reviews || {}).flatMap((e) => [e.by, e.text])]
+    drinks = drinks.filter((d) => [d.name, d.flavor, d.vibe, d.where, ...Object.values(d.reviews || {}).flatMap((e) => [e.by, e.text])]
       .some((s) => String(s || "").toLowerCase().includes(q)));
   }
   const by = {
@@ -237,6 +242,7 @@ function renderHome() {
           ui.sort === "gap" && h("span", { class: "chip gap" }, g == null ? "Waiting on a second rating" : "Apart by " + fmt(g)),
           ratings.map(([who, r]) => h("span", { class: "chip" }, who, " ", h("b", { style: `color:${ratingColor(r, sc)}` }, fmt(r)))),
           list.hasCarb !== false && h("span", { class: "chip dim" }, d.carbonated ? "Carbonated" : "Still"),
+          hasWhere(list) && d.where && h("span", { class: "chip dim" }, d.where),
           n > 1 && h("span", { class: "chip dim" }, n + " entries"),
           h("span", { class: "chip dim" }, niceDate(lastActivity(d))))),
       thumbOf(d));
@@ -287,7 +293,8 @@ function renderDetail(fresh) {
         h("p", { class: "flavor" }, d.flavor),
         h("div", { class: "chips" },
           list && list.hasCarb !== false && h("span", { class: "chip dim" }, d.carbonated ? "Carbonated" : "Still"),
-          d.vibe && h("span", { class: "chip dim" }, "Vibe: " + d.vibe)))),
+          d.vibe && h("span", { class: "chip dim" }, "Vibe: " + d.vibe),
+          hasWhere(list) && d.where && h("span", { class: "chip dim wrap" }, "Had it at: " + d.where)))),
     h("div", { class: "row" },
       h("button", { class: "btn primary grow", onclick: () => openEntryForm(d, null) }, "Add my rating"),
       h("button", { class: "btn", onclick: () => openDrinkForm(d) }, "Edit details")),
@@ -427,6 +434,7 @@ function openDrinkForm(d) {
   const form = h("form", { class: "form" },
     field(list.nameLabel || "Name", h("input", { id: "f-name", type: "text", value: d ? d.name : "", required: true, maxlength: "120", autocomplete: "off" })),
     field(list.subLabel || "Notes", h("input", { id: "f-flavor", type: "text", value: d ? d.flavor : "", maxlength: "200", autocomplete: "off" })),
+    hasWhere(list) && field("Where you had it", h("input", { id: "f-where", type: "text", value: d ? d.where || "" : "", maxlength: "120", autocomplete: "off", placeholder: "Example: the Alberta St location, or delivery" })),
     list.hasVibe && field("Vibe", h("input", { id: "f-vibe", type: "text", value: d ? d.vibe : "", maxlength: "200", autocomplete: "off" })),
     hasCarb && h("div", { class: "field" }, h("span", {}, "Carbonated"), h("div", { class: "segs" }, carb("true", "Yes"), carb("false", "No"))),
     !d && [
@@ -453,6 +461,7 @@ function openDrinkForm(d) {
       name: $("#f-name").value.trim(),
       flavor: $("#f-flavor").value.trim(),
       vibe: list.hasVibe ? $("#f-vibe").value.trim() : "",
+      where: hasWhere(list) ? $("#f-where").value.trim() : "",
       carbonated: hasCarb && form.querySelector("input[name=carb]:checked").value === "true",
     };
     if (!fields.name) { toast("Add a name."); return; }
@@ -487,12 +496,13 @@ function openMenu() {
       field("Lowest rating", h("input", { id: "l-min", type: "number", inputmode: "decimal", value: 1, required: true })),
       field("Highest rating", h("input", { id: "l-max", type: "number", inputmode: "decimal", value: 5, required: true }))),
     h("label", { class: "check" }, h("input", { id: "l-carb", type: "checkbox" }), "Include a Carbonated yes/no"),
+    h("label", { class: "check" }, h("input", { id: "l-where", type: "checkbox" }), "Include Where you had it"),
     h("label", { class: "check" }, h("input", { id: "l-vibe", type: "checkbox" }), "Include a Vibe field"),
     h("button", { class: "btn", type: "submit" }, "Add list"));
   listForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const id = newId();
-    const fields = { name: $("#l-name").value.trim(), nameLabel: "Name", subLabel: "Notes", hasCarb: $("#l-carb").checked, hasVibe: $("#l-vibe").checked, order: Date.now() };
+    const fields = { name: $("#l-name").value.trim(), nameLabel: "Name", subLabel: "Notes", hasCarb: $("#l-carb").checked, hasVibe: $("#l-vibe").checked, hasWhere: $("#l-where").checked, order: Date.now() };
     fields.min = Number($("#l-min").value); fields.max = Number($("#l-max").value);
     if (!fields.name) return;
     if (!(fields.max > fields.min)) { toast("Highest rating needs to be above the lowest."); return; }
