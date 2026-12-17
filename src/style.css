@@ -167,3 +167,17 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, .65); }
 .row.tight { margin: 0; }
 .row.tight .field { flex: 1; min-width: 0; }
 .chip.gap { background: var(--gold); color: #111; font-weight: 700; }
+
+/* photos */
+.card-photo { flex: none; width: 56px; height: 56px; border-radius: 10px; object-fit: cover; }
+.photos { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 14px; padding: 0 16px; scrollbar-width: none; }
+.photos::-webkit-scrollbar { display: none; }
+.photo { flex: none; width: 92px; height: 92px; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--bg); }
+.photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo.add { display: grid; place-items: center; border-style: dashed; color: var(--gold); font-weight: 700; font-size: 14px; cursor: pointer; }
+.form input[type=file] { width: 100%; color: var(--dim); }
+dialog.viewer { border: 0; padding: 12px 12px calc(env(safe-area-inset-bottom) + 12px); margin: auto; width: 100%; max-width: 720px; max-height: 100dvh; background: var(--bg); color: var(--text); border-radius: 16px; }
+dialog.viewer::backdrop { background: rgba(0, 0, 0, .9); }
+dialog.viewer img { display: block; width: 100%; max-height: 74dvh; object-fit: contain; border-radius: 10px; background: #000; }
+dialog.viewer img.loading { filter: blur(6px); }
+dialog.viewer .row { margin: 12px 0 0; }

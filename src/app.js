@@ -66,6 +66,54 @@ function average(d) {
   const v = [...latestRatings(d).values()];
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 }
+// Photos. A small thumbnail rides along on the item; the full photo is fetched when opened.
+function photosOf(d) {
+  return Object.entries(d.photos || {}).map(([id, ph]) => ({ id, ...ph })).sort((a, b) => (a.at || 0) - (b.at || 0));
+}
+// Only ever show image data the app itself would have made.
+function safeImg(src) {
+  return typeof src === "string" && src.startsWith("data:image/jpeg;base64,") ? src : "";
+}
+function thumbOf(d) {
+  const first = photosOf(d)[0];
+  return first && safeImg(first.thumb) ? h("img", { class: "card-photo", src: safeImg(first.thumb), alt: "" }) : null;
+}
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That file is not a photo this phone can read.")); };
+    img.src = url;
+  });
+}
+function drawJpeg(img, w, h, sx, sy, sw, sh, quality) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+  return c.toDataURL("image/jpeg", quality);
+}
+// Shrinks a photo so it is quick to send and fits in the database (the cap is about 1 MB each).
+async function makePhoto(file) {
+  const img = await loadImage(file);
+  const W = img.naturalWidth, H = img.naturalHeight;
+  if (!W || !H) throw new Error("That file is not a photo this phone can read.");
+  let side = 1280, full;
+  do {
+    const k = Math.min(1, side / Math.max(W, H));
+    full = drawJpeg(img, Math.round(W * k), Math.round(H * k), 0, 0, W, H, 0.72);
+    side = Math.round(side * 0.8);
+  } while (full.length > 700000 && side > 300);
+  const m = Math.min(W, H);
+  const thumb = drawJpeg(img, 160, 160, (W - m) / 2, (H - m) / 2, m, m, 0.6);
+  return { full, thumb };
+}
+async function addPhotoTo(drinkId, file) {
+  let made;
+  try { made = await makePhoto(file); } catch (e) { toast(e.message); return false; }
+  return run(store.addPhoto(drinkId, newId(), { thumb: made.thumb, at: Date.now(), by: me.name }, made.full), "Photo added");
+}
+
 // How far apart the reviewers are on an item. Null until at least two people have rated it.
 function gap(d) {
   const v = [...latestRatings(d).values()];
@@ -190,7 +238,8 @@ function renderHome() {
           ratings.map(([who, r]) => h("span", { class: "chip" }, who, " ", h("b", { style: `color:${ratingColor(r, sc)}` }, fmt(r)))),
           list.hasCarb !== false && h("span", { class: "chip dim" }, d.carbonated ? "Carbonated" : "Still"),
           n > 1 && h("span", { class: "chip dim" }, n + " entries"),
-          h("span", { class: "chip dim" }, niceDate(lastActivity(d))))));
+          h("span", { class: "chip dim" }, niceDate(lastActivity(d))))),
+      thumbOf(d));
   }));
 }
 
@@ -242,6 +291,15 @@ function renderDetail(fresh) {
     h("div", { class: "row" },
       h("button", { class: "btn primary grow", onclick: () => openEntryForm(d, null) }, "Add my rating"),
       h("button", { class: "btn", onclick: () => openDrinkForm(d) }, "Edit details")),
+    h("div", { class: "photos" },
+      photosOf(d).filter((ph) => safeImg(ph.thumb)).map((ph) =>
+        h("button", { class: "photo", "aria-label": "Open photo", onclick: () => openViewer(d, ph) }, h("img", { src: safeImg(ph.thumb), alt: "" }))),
+      h("label", { class: "photo add" },
+        h("input", {
+          type: "file", accept: "image/*", hidden: true,
+          onchange: (ev) => { const f = ev.target.files[0]; if (f) { toast("Adding photo..."); addPhotoTo(d.id, f); } },
+        }),
+        h("span", {}, "+ Photo"))),
     h("div", { class: "entries" }, entriesOf(d).map((e) =>
       h("article", { class: "entry" },
         h("header", {},
@@ -250,6 +308,25 @@ function renderDetail(fresh) {
           h("button", { class: "link", onclick: () => openEntryForm(d, e) }, "Edit")),
         h("p", {}, e.text)))));
   if (!fresh) dlg.scrollTop = keep;
+}
+
+function openViewer(d, ph) {
+  const img = h("img", { src: safeImg(ph.thumb), alt: "Photo", class: "loading" });
+  openSheet("#viewer",
+    img,
+    h("div", { class: "row" },
+      h("button", { class: "btn grow", onclick: () => closeSheet("#viewer") }, "Close"),
+      h("button", {
+        class: "btn danger",
+        onclick: async () => {
+          if (!confirm("Delete this photo?")) return;
+          if (await run(store.deletePhoto(d.id, ph.id), "Photo deleted")) closeSheet("#viewer");
+        },
+      }, "Delete")));
+  store.getPhoto(ph.id).then((full) => {
+    if (safeImg(full)) img.src = full;
+    img.classList.remove("loading");
+  }).catch((e) => { console.error(e); img.classList.remove("loading"); toast("Could not load the full photo."); });
 }
 
 // ---------------------------------------------------------------- forms
@@ -339,6 +416,7 @@ function openDrinkForm(d) {
       ratingField(undefined, scaleOf(list)),
       field("Date", h("input", { id: "f-date", type: "date", value: today(), required: true })),
       field("Comments", h("textarea", { id: "f-text", rows: "5" })),
+      field("Photo (optional)", h("input", { id: "f-photo", type: "file", accept: "image/*" })),
     ],
     h("div", { class: "row" },
       h("button", { class: "btn primary grow", type: "submit" }, d ? "Save" : "Add"),
@@ -346,7 +424,7 @@ function openDrinkForm(d) {
         class: "btn danger", type: "button",
         onclick: async () => {
           if (!confirm(`Delete ${d.name} and all of its ratings?`)) return;
-          if (await run(store.deleteDrink(d.id), "Deleted")) { closeSheet("#form"); closeSheet("#detail"); }
+          if (await run(store.deleteDrink(d.id, photosOf(d).map((ph) => ph.id)), "Deleted")) { closeSheet("#form"); closeSheet("#detail"); }
         },
       }, "Delete")));
   form.addEventListener("submit", async (ev) => {
@@ -368,7 +446,9 @@ function openDrinkForm(d) {
       } catch (e) { toast(e.message); return; }
     }
     lock(form, true);
+    const photo = !d && $("#f-photo").files[0];
     const ok = await run(store.saveDrink(id, fields), d ? "Saved" : "Added");
+    if (ok && photo) await addPhotoTo(id, photo);
     lock(form, false);
     if (ok) closeSheet("#form");
   });
