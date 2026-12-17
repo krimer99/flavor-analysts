@@ -310,6 +310,25 @@ function renderDetail(fresh) {
   if (!fresh) dlg.scrollTop = keep;
 }
 
+// The photo choice on the new item form: a tile like the one on the item screen, showing the pick.
+function photoPicker() {
+  const label = h("span", {}, "+ Photo");
+  const tile = h("label", { class: "photo add" }, label);
+  const note = h("span", { class: "hint" }, "Optional. Take one or pick from your library.");
+  const input = h("input", { id: "f-photo", type: "file", accept: "image/*", hidden: true });
+  input.addEventListener("change", () => {
+    const f = input.files[0];
+    const old = tile.querySelector("img");
+    if (old) { URL.revokeObjectURL(old.src); old.remove(); }
+    label.hidden = !!f;
+    tile.classList.toggle("picked", !!f);
+    if (f) tile.append(h("img", { src: URL.createObjectURL(f), alt: "Chosen photo" }));
+    note.textContent = f ? "Photo chosen. Tap it to pick a different one." : "Optional. Take one or pick from your library.";
+  });
+  tile.prepend(input);
+  return h("div", { class: "field" }, h("span", {}, "Photo"), h("div", { class: "pick" }, tile, note));
+}
+
 function openViewer(d, ph) {
   const img = h("img", { src: safeImg(ph.thumb), alt: "Photo", class: "loading" });
   openSheet("#viewer",
@@ -416,7 +435,7 @@ function openDrinkForm(d) {
       ratingField(undefined, scaleOf(list)),
       field("Date", h("input", { id: "f-date", type: "date", value: today(), required: true })),
       field("Comments", h("textarea", { id: "f-text", rows: "5" })),
-      field("Photo (optional)", h("input", { id: "f-photo", type: "file", accept: "image/*" })),
+      photoPicker(),
     ],
     h("div", { class: "row" },
       h("button", { class: "btn primary grow", type: "submit" }, d ? "Save" : "Add"),

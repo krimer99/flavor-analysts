@@ -181,3 +181,6 @@ dialog.viewer::backdrop { background: rgba(0, 0, 0, .9); }
 dialog.viewer img { display: block; width: 100%; max-height: 74dvh; object-fit: contain; border-radius: 10px; background: #000; }
 dialog.viewer img.loading { filter: blur(6px); }
 dialog.viewer .row { margin: 12px 0 0; }
+.pick { display: flex; align-items: center; gap: 14px; }
+.pick .hint { flex: 1; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.photo.add.picked { border-style: solid; border-color: var(--gold); }
