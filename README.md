@@ -1,4 +1,4 @@
-# Flavor Analysts
+# The Tracker
 
 A shared review tracker for two people. Open it on a phone, rate something, and the other person sees it right away.
 
