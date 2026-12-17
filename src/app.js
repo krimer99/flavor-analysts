@@ -396,8 +396,14 @@ async function signInWithKey(key, fromLink) {
   } catch (e) {
     console.error(e);
     showLogin(true);
-    toast(e && e.code === "auth/network-request-failed" ? "No connection. Try again."
-      : fromLink ? "This link did not work. Ask for a new one." : "That key did not work.");
+    const code = (e && e.code) || "";
+    const why = code === "auth/network-request-failed" ? "No connection. Try again."
+      : code === "auth/operation-not-allowed" || code === "auth/configuration-not-found" ? "Setup is not finished: Email/Password sign-in is not switched on in Firebase."
+      : code === "auth/invalid-credential" || code === "auth/user-not-found" || code === "auth/wrong-password" || code === "auth/invalid-login-credentials"
+        ? (fromLink ? "This link's key was not accepted. The tracker login may not be set up yet, or the link is out of date." : "That key was not accepted.")
+      : "Could not open the tracker (" + (code || "unknown problem") + ").";
+    $("#login-why").textContent = why;
+    toast(fromLink ? "This link did not work." : "That key did not work.");
   }
 }
 function wireLogin() {
@@ -435,6 +441,7 @@ async function start() {
     if (!user) {
       data = { ready: false, lists: [], drinks: [] };
       if (linkKey && !triedLink) { triedLink = true; signInWithKey(linkKey, true); return; }
+      if (!linkKey) $("#login-why").textContent = "This link is missing its key. Open the full link you were sent.";
       showLogin(true);
       return;
     }
