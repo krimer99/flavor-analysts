@@ -32,13 +32,22 @@ function today() {
 function fmt(r) {
   return r == null ? "" : String(Math.round(r * 100) / 100);
 }
-function ratingColor(r) {
-  const t = Math.max(0, Math.min(1, (r - 1) / 4));
+// Each list has its own rating scale. Lists made before scales existed use 1 to 5, except Pizza.
+const OLD_SCALES = { list4: [5, 10] };
+function scaleOf(list) {
+  if (list && typeof list.min === "number" && typeof list.max === "number" && list.max > list.min) return [list.min, list.max];
+  return (list && OLD_SCALES[list.id]) || [1, 5];
+}
+function listOf(d) {
+  return data.lists.find((l) => l.id === d.listId) || null;
+}
+function ratingColor(r, sc) {
+  const t = Math.max(0, Math.min(1, (r - sc[0]) / (sc[1] - sc[0])));
   return `hsl(${Math.round(t * 125)} 72% 48%)`;
 }
-function badge(r, cls) {
+function badge(r, cls, sc) {
   if (r == null) return h("span", { class: "badge none " + (cls || "") }, "–");
-  return h("span", { class: "badge " + (cls || ""), style: `background:${ratingColor(r)}` }, fmt(r));
+  return h("span", { class: "badge " + (cls || ""), style: `background:${ratingColor(r, sc)}` }, fmt(r));
 }
 
 // Entries on a drink, oldest first.
@@ -160,16 +169,17 @@ function renderHome() {
     cards.replaceChildren(h("p", { class: "empty" }, q ? "Nothing matches that search." : "Nothing in this list yet. Tap + to add the first one."));
     return;
   }
+  const sc = scaleOf(list);
   cards.replaceChildren(...drinks.map((d) => {
     const ratings = [...latestRatings(d)];
     const n = entriesOf(d).length;
     return h("button", { class: "card", onclick: () => openDetail(d.id) },
-      badge(average(d), "big"),
+      badge(average(d), "big", sc),
       h("div", { class: "card-body" },
         h("div", { class: "card-name" }, d.name),
         h("div", { class: "card-flavor" }, d.flavor),
         h("div", { class: "chips" },
-          ratings.map(([who, r]) => h("span", { class: "chip" }, who, " ", h("b", { style: `color:${ratingColor(r)}` }, fmt(r)))),
+          ratings.map(([who, r]) => h("span", { class: "chip" }, who, " ", h("b", { style: `color:${ratingColor(r, sc)}` }, fmt(r)))),
           list.hasCarb !== false && h("span", { class: "chip dim" }, d.carbonated ? "Carbonated" : "Still"),
           n > 1 && h("span", { class: "chip dim" }, n + " entries"),
           h("span", { class: "chip dim" }, niceDate(lastActivity(d))))));
@@ -214,7 +224,7 @@ function renderDetail(fresh) {
   openSheet("#detail",
     sheetHead(list ? list.name : "", "#detail"),
     h("div", { class: "detail-top" },
-      badge(average(d), "huge"),
+      badge(average(d), "huge", scaleOf(list)),
       h("div", {},
         h("h1", {}, d.name),
         h("p", { class: "flavor" }, d.flavor),
@@ -227,7 +237,7 @@ function renderDetail(fresh) {
     h("div", { class: "entries" }, entriesOf(d).map((e) =>
       h("article", { class: "entry" },
         h("header", {},
-          typeof e.rating === "number" ? badge(e.rating) : h("span", { class: "badge note" }, "note"),
+          typeof e.rating === "number" ? badge(e.rating, "", scaleOf(list)) : h("span", { class: "badge note" }, "note"),
           h("div", { class: "who" }, h("b", {}, e.by), h("span", {}, niceDate(e.date))),
           h("button", { class: "link", onclick: () => openEntryForm(d, e) }, "Edit")),
         h("p", {}, e.text)))));
@@ -235,11 +245,12 @@ function renderDetail(fresh) {
 }
 
 // ---------------------------------------------------------------- forms
-function ratingField(start) {
-  const on = h("input", { type: "checkbox", id: "f-rated", checked: start != null });
-  const num = h("input", { type: "number", id: "f-rating", inputmode: "decimal", min: "1", max: "5", step: "0.01", value: start ?? 3 });
-  const range = h("input", { type: "range", min: "1", max: "5", step: "0.1", value: start ?? 3, "aria-label": "Rating slider" });
-  const paint = () => { num.style.background = ratingColor(Number(num.value) || 1); };
+function ratingField(start, sc) {
+  const mid = (sc[0] + sc[1]) / 2;
+  const on = h("input", { type: "checkbox", id: "f-rated", checked: start !== null });
+  const num = h("input", { type: "number", id: "f-rating", inputmode: "decimal", min: sc[0], max: sc[1], step: "0.01", value: start ?? mid });
+  const range = h("input", { type: "range", min: sc[0], max: sc[1], step: "0.1", value: start ?? mid, "aria-label": "Rating slider" });
+  const paint = () => { num.style.background = ratingColor(Number(num.value) || sc[0], sc); };
   range.addEventListener("input", () => { num.value = range.value; paint(); });
   num.addEventListener("input", () => { range.value = num.value; paint(); });
   const box = h("div", { class: "rating-box" }, num, range);
@@ -247,13 +258,13 @@ function ratingField(start) {
   on.addEventListener("change", sync);
   paint(); sync();
   return h("div", { class: "field" },
-    h("label", { class: "check" }, on, "Give a rating (1 to 5)"),
+    h("label", { class: "check" }, on, `Give a rating (${sc[0]} to ${sc[1]})`),
     box);
 }
-function readRating() {
+function readRating(sc) {
   if (!$("#f-rated").checked) return null;
   const v = Number($("#f-rating").value);
-  if (!(v >= 1 && v <= 5)) throw new Error("Rating needs to be between 1 and 5.");
+  if (!(v >= sc[0] && v <= sc[1])) throw new Error(`Rating needs to be between ${sc[0]} and ${sc[1]}.`);
   return Math.round(v * 100) / 100;
 }
 function field(label, input) {
@@ -273,9 +284,10 @@ function readAnalyst() {
 }
 
 function openEntryForm(d, entry) {
+  const sc = scaleOf(listOf(d));
   const form = h("form", { class: "form" },
     analystField(entry ? entry.by : me.name),
-    ratingField(entry ? (typeof entry.rating === "number" ? entry.rating : null) : 3),
+    ratingField(entry ? (typeof entry.rating === "number" ? entry.rating : null) : undefined, sc),
     field("Date", h("input", { id: "f-date", type: "date", value: entry ? entry.date : today(), required: true })),
     field("Comments", h("textarea", { id: "f-text", rows: "6", value: entry ? entry.text : "" })),
     h("div", { class: "row" },
@@ -291,7 +303,7 @@ function openEntryForm(d, entry) {
     ev.preventDefault();
     let review;
     try {
-      review = { by: readAnalyst(), rating: readRating(), date: $("#f-date").value, text: $("#f-text").value.trim(), at: entry ? entry.at || 1 : Date.now() };
+      review = { by: readAnalyst(), rating: readRating(sc), date: $("#f-date").value, text: $("#f-text").value.trim(), at: entry ? entry.at || 1 : Date.now() };
     } catch (e) { toast(e.message); return; }
     if (review.rating == null && !review.text) { toast("Add a rating or a comment."); return; }
     lock(form, true);
@@ -316,7 +328,7 @@ function openDrinkForm(d) {
     !d && [
       h("hr"),
       analystField(me.name),
-      ratingField(3),
+      ratingField(undefined, scaleOf(list)),
       field("Date", h("input", { id: "f-date", type: "date", value: today(), required: true })),
       field("Comments", h("textarea", { id: "f-text", rows: "5" })),
     ],
@@ -342,7 +354,7 @@ function openDrinkForm(d) {
     const id = d ? d.id : newId();
     if (!d) {
       try {
-        const review = { by: readAnalyst(), rating: readRating(), date: $("#f-date").value, text: $("#f-text").value.trim(), at: Date.now() };
+        const review = { by: readAnalyst(), rating: readRating(scaleOf(list)), date: $("#f-date").value, text: $("#f-text").value.trim(), at: Date.now() };
         fields.createdAt = Date.now();
         fields.reviews = { [newId()]: review };
       } catch (e) { toast(e.message); return; }
@@ -364,6 +376,9 @@ function openMenu() {
   nameIn.addEventListener("change", () => { me.name = nameIn.value.trim(); toast("Saved on this phone"); });
   const listForm = h("form", { class: "form" },
     field("New list name", h("input", { id: "l-name", type: "text", required: true, maxlength: "60", placeholder: "Example: Tacos" })),
+    h("div", { class: "row tight" },
+      field("Lowest rating", h("input", { id: "l-min", type: "number", inputmode: "decimal", value: 1, required: true })),
+      field("Highest rating", h("input", { id: "l-max", type: "number", inputmode: "decimal", value: 5, required: true }))),
     h("label", { class: "check" }, h("input", { id: "l-carb", type: "checkbox" }), "Include a Carbonated yes/no"),
     h("label", { class: "check" }, h("input", { id: "l-vibe", type: "checkbox" }), "Include a Vibe field"),
     h("button", { class: "btn", type: "submit" }, "Add list"));
@@ -371,7 +386,9 @@ function openMenu() {
     ev.preventDefault();
     const id = newId();
     const fields = { name: $("#l-name").value.trim(), nameLabel: "Name", subLabel: "Notes", hasCarb: $("#l-carb").checked, hasVibe: $("#l-vibe").checked, order: Date.now() };
+    fields.min = Number($("#l-min").value); fields.max = Number($("#l-max").value);
     if (!fields.name) return;
+    if (!(fields.max > fields.min)) { toast("Highest rating needs to be above the lowest."); return; }
     if (await run(store.saveList(id, fields), "List added")) {
       ui.listId = id; localStorage.setItem("dt-list", id);
       closeSheet("#form"); renderHome();

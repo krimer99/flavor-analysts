@@ -129,7 +129,7 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, .65); }
 .form { display: grid; gap: 14px; }
 .field { display: grid; gap: 6px; }
 .field > span { font-size: 13px; text-transform: uppercase; letter-spacing: .07em; color: var(--dim); font-weight: 600; }
-.form input[type=text], .form input[type=email], .form input[type=password], .form input[type=date], .form textarea {
+.form input[type=text], .form .row input[type=number], .form input[type=email], .form input[type=password], .form input[type=date], .form textarea {
   width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-height: 48px;
   -webkit-appearance: none; appearance: none;
 }
@@ -164,3 +164,5 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, .65); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .why { color: var(--danger); font-weight: 600; margin: 0; }
 .why:empty { display: none; }
+.row.tight { margin: 0; }
+.row.tight .field { flex: 1; min-width: 0; }
