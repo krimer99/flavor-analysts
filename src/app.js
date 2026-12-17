@@ -125,6 +125,13 @@ function renderHome() {
       onclick: () => { ui.listId = l.id; localStorage.setItem("dt-list", l.id); renderHome(); },
     }, l.name, h("span", { class: "count" }, data.drinks.filter((d) => d.listId === l.id).length))));
 
+  // Keep the selected tab on screen, so an empty list never shows with no tab lit up.
+  const onTab = tabs.querySelector(".tab.on");
+  if (onTab && list.id !== renderHome.shown) {
+    renderHome.shown = list.id;
+    tabs.scrollLeft = Math.max(0, onTab.offsetLeft - tabs.offsetLeft - 14);
+  }
+
   if (!data.ready) { cards.replaceChildren(h("p", { class: "empty" }, "Loading...")); return; }
   $("#fab").hidden = !list;
   if (!list) {
