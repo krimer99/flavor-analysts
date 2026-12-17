@@ -166,3 +166,4 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, .65); }
 .why:empty { display: none; }
 .row.tight { margin: 0; }
 .row.tight .field { flex: 1; min-width: 0; }
+.chip.gap { background: var(--gold); color: #111; font-weight: 700; }

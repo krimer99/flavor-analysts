@@ -33,7 +33,7 @@ function fmt(r) {
   return r == null ? "" : String(Math.round(r * 100) / 100);
 }
 // Each list has its own rating scale. Lists made before scales existed use 1 to 5, except Pizza and Books.
-const OLD_SCALES = { list4: [5, 10], list5: [1, 10] };
+const OLD_SCALES = { list4: [1, 10], list5: [1, 10] };
 function scaleOf(list) {
   if (list && typeof list.min === "number" && typeof list.max === "number" && list.max > list.min) return [list.min, list.max];
   return (list && OLD_SCALES[list.id]) || [1, 5];
@@ -65,6 +65,11 @@ function latestRatings(d) {
 function average(d) {
   const v = [...latestRatings(d).values()];
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+// How far apart the reviewers are on an item. Null until at least two people have rated it.
+function gap(d) {
+  const v = [...latestRatings(d).values()];
+  return v.length > 1 ? Math.max(...v) - Math.min(...v) : null;
 }
 function lastActivity(d) {
   const e = entriesOf(d);
@@ -161,6 +166,7 @@ function renderHome() {
     new: (a, b) => lastActivity(b).localeCompare(lastActivity(a)) || (b.createdAt || 0) - (a.createdAt || 0),
     top: (a, b) => (average(b) ?? -1) - (average(a) ?? -1),
     low: (a, b) => (average(a) ?? 9) - (average(b) ?? 9),
+    gap: (a, b) => (gap(b) ?? -1) - (gap(a) ?? -1) || lastActivity(b).localeCompare(lastActivity(a)),
     az: (a, b) => a.name.localeCompare(b.name) || (a.flavor || "").localeCompare(b.flavor || ""),
   }[ui.sort];
   drinks.sort(by);
@@ -173,12 +179,14 @@ function renderHome() {
   cards.replaceChildren(...drinks.map((d) => {
     const ratings = [...latestRatings(d)];
     const n = entriesOf(d).length;
+    const g = ui.sort === "gap" ? gap(d) : null;
     return h("button", { class: "card", onclick: () => openDetail(d.id) },
       badge(average(d), "big", sc),
       h("div", { class: "card-body" },
         h("div", { class: "card-name" }, d.name),
         h("div", { class: "card-flavor" }, d.flavor),
         h("div", { class: "chips" },
+          ui.sort === "gap" && h("span", { class: "chip gap" }, g == null ? "Waiting on a second rating" : "Apart by " + fmt(g)),
           ratings.map(([who, r]) => h("span", { class: "chip" }, who, " ", h("b", { style: `color:${ratingColor(r, sc)}` }, fmt(r)))),
           list.hasCarb !== false && h("span", { class: "chip dim" }, d.carbonated ? "Carbonated" : "Still"),
           n > 1 && h("span", { class: "chip dim" }, n + " entries"),
