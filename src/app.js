@@ -32,8 +32,8 @@ function today() {
 function fmt(r) {
   return r == null ? "" : String(Math.round(r * 100) / 100);
 }
-// Each list has its own rating scale. Lists made before scales existed use 1 to 5, except Pizza.
-const OLD_SCALES = { list4: [5, 10] };
+// Each list has its own rating scale. Lists made before scales existed use 1 to 5, except Pizza and Books.
+const OLD_SCALES = { list4: [5, 10], list5: [1, 10] };
 function scaleOf(list) {
   if (list && typeof list.min === "number" && typeof list.max === "number" && list.max > list.min) return [list.min, list.max];
   return (list && OLD_SCALES[list.id]) || [1, 5];
