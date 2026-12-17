@@ -1,0 +1,6 @@
+node_modules/
+preview.html
+# The reviews and the access key stay out of the repository. The site only carries a locked copy.
+src/seed.json
+tools/make_seed.py
+.tracker-key

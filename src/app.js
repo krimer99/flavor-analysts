@@ -1,0 +1,456 @@
+import { openStore, mode, newId } from "./store.js";
+
+const $ = (sel) => document.querySelector(sel);
+
+// Small element builder. Text always goes in as text, never as HTML.
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "value") el.value = v;
+    else if (k === "checked") el.checked = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function niceDate(ymd) {
+  const [y, m, d] = String(ymd || "").split("-").map(Number);
+  return y && m && d ? `${MONTHS[m - 1]} ${d}, ${y}` : "";
+}
+function today() {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
+}
+function fmt(r) {
+  return r == null ? "" : String(Math.round(r * 100) / 100);
+}
+function ratingColor(r) {
+  const t = Math.max(0, Math.min(1, (r - 1) / 4));
+  return `hsl(${Math.round(t * 125)} 72% 48%)`;
+}
+function badge(r, cls) {
+  if (r == null) return h("span", { class: "badge none " + (cls || "") }, "–");
+  return h("span", { class: "badge " + (cls || ""), style: `background:${ratingColor(r)}` }, fmt(r));
+}
+
+// Entries on a drink, oldest first.
+function entriesOf(d) {
+  return Object.entries(d.reviews || {})
+    .map(([id, r]) => ({ id, ...r }))
+    .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.at || 0) - (b.at || 0));
+}
+// Each analyst's most recent rating on a drink.
+function latestRatings(d) {
+  const out = new Map();
+  for (const e of entriesOf(d)) if (typeof e.rating === "number") out.set(e.by, e.rating);
+  return out;
+}
+function average(d) {
+  const v = [...latestRatings(d).values()];
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+function lastActivity(d) {
+  const e = entriesOf(d);
+  return e.length ? e[e.length - 1].date || "" : "";
+}
+
+// ---------------------------------------------------------------- state
+let store;
+let data = { ready: false, lists: [], drinks: [] };
+const ui = {
+  listId: localStorage.getItem("dt-list") || null,
+  sort: localStorage.getItem("dt-sort") || "new",
+  query: "",
+  openDrink: null,
+};
+const me = {
+  get name() { return localStorage.getItem("dt-me") || ""; },
+  set name(v) { localStorage.setItem("dt-me", v); },
+};
+
+const toastEl = document.getElementById("toast");
+function toast(msg) {
+  const t = toastEl;
+  // An open sheet sits above the page, so the message has to live inside it to be seen.
+  const open = [...document.querySelectorAll("dialog[open]")].pop();
+  (open || document.body).append(t);
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 3200);
+}
+async function run(promise, okMsg) {
+  try {
+    await promise;
+    if (okMsg) toast(okMsg);
+    return true;
+  } catch (e) {
+    console.error(e);
+    toast(e && e.code === "permission-denied"
+      ? "Not allowed. Check the database rules."
+      : "That did not save. Check your signal and try again.");
+    return false;
+  }
+}
+
+function sortedLists() {
+  return [...data.lists].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name));
+}
+function currentList() {
+  const lists = sortedLists();
+  return lists.find((l) => l.id === ui.listId) || lists[0] || null;
+}
+function knownAnalysts() {
+  const s = new Set();
+  for (const d of data.drinks) for (const e of Object.values(d.reviews || {})) if (e.by) s.add(e.by);
+  return [...s].sort();
+}
+
+// ---------------------------------------------------------------- home
+function renderHome() {
+  const tabs = $("#tabs");
+  const cards = $("#cards");
+  const list = currentList();
+  tabs.replaceChildren(...sortedLists().map((l) =>
+    h("button", {
+      class: "tab" + (list && l.id === list.id ? " on" : ""),
+      onclick: () => { ui.listId = l.id; localStorage.setItem("dt-list", l.id); renderHome(); },
+    }, l.name, h("span", { class: "count" }, data.drinks.filter((d) => d.listId === l.id).length))));
+
+  if (!data.ready) { cards.replaceChildren(h("p", { class: "empty" }, "Loading...")); return; }
+  $("#fab").hidden = !list;
+  if (!list) {
+    cards.replaceChildren(h("div", { class: "empty" },
+      h("p", {}, "Nothing here yet."),
+      mode === "cloud" && h("button", { class: "btn primary", onclick: importSeed }, "Load the spreadsheet ratings"),
+      h("p", { class: "hint" }, "Or add a list from the menu at the top right.")));
+    return;
+  }
+
+  const q = ui.query.trim().toLowerCase();
+  let drinks = data.drinks.filter((d) => d.listId === list.id);
+  if (q) {
+    drinks = drinks.filter((d) => [d.name, d.flavor, d.vibe, ...Object.values(d.reviews || {}).flatMap((e) => [e.by, e.text])]
+      .some((s) => String(s || "").toLowerCase().includes(q)));
+  }
+  const by = {
+    new: (a, b) => lastActivity(b).localeCompare(lastActivity(a)) || (b.createdAt || 0) - (a.createdAt || 0),
+    top: (a, b) => (average(b) ?? -1) - (average(a) ?? -1),
+    low: (a, b) => (average(a) ?? 9) - (average(b) ?? 9),
+    az: (a, b) => a.name.localeCompare(b.name) || (a.flavor || "").localeCompare(b.flavor || ""),
+  }[ui.sort];
+  drinks.sort(by);
+
+  if (!drinks.length) {
+    cards.replaceChildren(h("p", { class: "empty" }, q ? "Nothing matches that search." : "Nothing in this list yet. Tap + to add the first one."));
+    return;
+  }
+  cards.replaceChildren(...drinks.map((d) => {
+    const ratings = [...latestRatings(d)];
+    const n = entriesOf(d).length;
+    return h("button", { class: "card", onclick: () => openDetail(d.id) },
+      badge(average(d), "big"),
+      h("div", { class: "card-body" },
+        h("div", { class: "card-name" }, d.name),
+        h("div", { class: "card-flavor" }, d.flavor),
+        h("div", { class: "chips" },
+          ratings.map(([who, r]) => h("span", { class: "chip" }, who, " ", h("b", { style: `color:${ratingColor(r)}` }, fmt(r)))),
+          list.hasCarb !== false && h("span", { class: "chip dim" }, d.carbonated ? "Carbonated" : "Still"),
+          n > 1 && h("span", { class: "chip dim" }, n + " entries"),
+          h("span", { class: "chip dim" }, niceDate(lastActivity(d))))));
+  }));
+}
+
+async function importSeed() {
+  if (!linkKey) { toast("Open the tracker from your link first, then try again."); return; }
+  if (await run(store.importSeed(linkKey), "Spreadsheet ratings loaded")) renderHome();
+}
+
+// ---------------------------------------------------------------- sheets
+function openSheet(id, ...content) {
+  const dlg = $(id);
+  dlg.replaceChildren(...content);
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop = 0;
+  return dlg;
+}
+function closeSheet(id) {
+  const dlg = $(id);
+  if (dlg.open) dlg.close();
+}
+function sheetHead(title, id) {
+  return h("div", { class: "sheet-head" },
+    h("h2", {}, title),
+    h("button", { class: "icon", "aria-label": "Close", onclick: () => closeSheet(id) }, "✕"));
+}
+
+// ---------------------------------------------------------------- detail
+function openDetail(drinkId) {
+  ui.openDrink = drinkId;
+  renderDetail(true);
+}
+function renderDetail(fresh) {
+  const d = data.drinks.find((x) => x.id === ui.openDrink);
+  const dlg = $("#detail");
+  if (!d) { ui.openDrink = null; closeSheet("#detail"); return; }
+  if (!fresh && !dlg.open) return;
+  const list = data.lists.find((l) => l.id === d.listId);
+  const keep = dlg.scrollTop;
+  openSheet("#detail",
+    sheetHead(list ? list.name : "", "#detail"),
+    h("div", { class: "detail-top" },
+      badge(average(d), "huge"),
+      h("div", {},
+        h("h1", {}, d.name),
+        h("p", { class: "flavor" }, d.flavor),
+        h("div", { class: "chips" },
+          list && list.hasCarb !== false && h("span", { class: "chip dim" }, d.carbonated ? "Carbonated" : "Still"),
+          d.vibe && h("span", { class: "chip dim" }, "Vibe: " + d.vibe)))),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary grow", onclick: () => openEntryForm(d, null) }, "Add my rating"),
+      h("button", { class: "btn", onclick: () => openDrinkForm(d) }, "Edit details")),
+    h("div", { class: "entries" }, entriesOf(d).map((e) =>
+      h("article", { class: "entry" },
+        h("header", {},
+          typeof e.rating === "number" ? badge(e.rating) : h("span", { class: "badge note" }, "note"),
+          h("div", { class: "who" }, h("b", {}, e.by), h("span", {}, niceDate(e.date))),
+          h("button", { class: "link", onclick: () => openEntryForm(d, e) }, "Edit")),
+        h("p", {}, e.text)))));
+  if (!fresh) dlg.scrollTop = keep;
+}
+
+// ---------------------------------------------------------------- forms
+function ratingField(start) {
+  const on = h("input", { type: "checkbox", id: "f-rated", checked: start != null });
+  const num = h("input", { type: "number", id: "f-rating", inputmode: "decimal", min: "1", max: "5", step: "0.01", value: start ?? 3 });
+  const range = h("input", { type: "range", min: "1", max: "5", step: "0.1", value: start ?? 3, "aria-label": "Rating slider" });
+  const paint = () => { num.style.background = ratingColor(Number(num.value) || 1); };
+  range.addEventListener("input", () => { num.value = range.value; paint(); });
+  num.addEventListener("input", () => { range.value = num.value; paint(); });
+  const box = h("div", { class: "rating-box" }, num, range);
+  const sync = () => { box.classList.toggle("off", !on.checked); };
+  on.addEventListener("change", sync);
+  paint(); sync();
+  return h("div", { class: "field" },
+    h("label", { class: "check" }, on, "Give a rating (1 to 5)"),
+    box);
+}
+function readRating() {
+  if (!$("#f-rated").checked) return null;
+  const v = Number($("#f-rating").value);
+  if (!(v >= 1 && v <= 5)) throw new Error("Rating needs to be between 1 and 5.");
+  return Math.round(v * 100) / 100;
+}
+function field(label, input) {
+  return h("label", { class: "field" }, h("span", {}, label), input);
+}
+function analystField(value) {
+  const names = [...new Set([...knownAnalysts(), "Kenbo", "Zen", me.name, value].filter(Boolean))];
+  return h("div", { class: "field" }, h("span", {}, "Reviewer"),
+    h("div", { class: "segs" }, names.map((n) => h("label", { class: "seg" },
+      h("input", { type: "radio", name: "by", value: n, checked: n === value }), h("span", {}, n)))));
+}
+function readAnalyst() {
+  const pick = document.querySelector("#form input[name=by]:checked");
+  if (!pick) throw new Error("Pick who is reviewing.");
+  me.name = pick.value;
+  return pick.value;
+}
+
+function openEntryForm(d, entry) {
+  const form = h("form", { class: "form" },
+    analystField(entry ? entry.by : me.name),
+    ratingField(entry ? (typeof entry.rating === "number" ? entry.rating : null) : 3),
+    field("Date", h("input", { id: "f-date", type: "date", value: entry ? entry.date : today(), required: true })),
+    field("Comments", h("textarea", { id: "f-text", rows: "6", value: entry ? entry.text : "" })),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary grow", type: "submit" }, "Save"),
+      entry && h("button", {
+        class: "btn danger", type: "button",
+        onclick: async () => {
+          if (!confirm("Delete this entry?")) return;
+          if (await run(store.deleteReview(d.id, entry.id), "Entry deleted")) closeSheet("#form");
+        },
+      }, "Delete")));
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    let review;
+    try {
+      review = { by: readAnalyst(), rating: readRating(), date: $("#f-date").value, text: $("#f-text").value.trim(), at: entry ? entry.at || 1 : Date.now() };
+    } catch (e) { toast(e.message); return; }
+    if (review.rating == null && !review.text) { toast("Add a rating or a comment."); return; }
+    lock(form, true);
+    const ok = await run(store.setReview(d.id, entry ? entry.id : newId(), review), "Saved");
+    lock(form, false);
+    if (ok) closeSheet("#form");
+  });
+  openSheet("#form", sheetHead(entry ? "Edit entry" : "Rate " + d.name, "#form"), form);
+}
+
+function openDrinkForm(d) {
+  const list = d ? data.lists.find((l) => l.id === d.listId) : currentList();
+  if (!list) return;
+  const hasCarb = list.hasCarb !== false;
+  const carb = (val, label) => h("label", { class: "seg" },
+    h("input", { type: "radio", name: "carb", value: val, checked: d ? String(d.carbonated) === val : val === "true" }), h("span", {}, label));
+  const form = h("form", { class: "form" },
+    field(list.nameLabel || "Name", h("input", { id: "f-name", type: "text", value: d ? d.name : "", required: true, maxlength: "120", autocomplete: "off" })),
+    field(list.subLabel || "Notes", h("input", { id: "f-flavor", type: "text", value: d ? d.flavor : "", maxlength: "200", autocomplete: "off" })),
+    list.hasVibe && field("Vibe", h("input", { id: "f-vibe", type: "text", value: d ? d.vibe : "", maxlength: "200", autocomplete: "off" })),
+    hasCarb && h("div", { class: "field" }, h("span", {}, "Carbonated"), h("div", { class: "segs" }, carb("true", "Yes"), carb("false", "No"))),
+    !d && [
+      h("hr"),
+      analystField(me.name),
+      ratingField(3),
+      field("Date", h("input", { id: "f-date", type: "date", value: today(), required: true })),
+      field("Comments", h("textarea", { id: "f-text", rows: "5" })),
+    ],
+    h("div", { class: "row" },
+      h("button", { class: "btn primary grow", type: "submit" }, d ? "Save" : "Add"),
+      d && h("button", {
+        class: "btn danger", type: "button",
+        onclick: async () => {
+          if (!confirm(`Delete ${d.name} and all of its ratings?`)) return;
+          if (await run(store.deleteDrink(d.id), "Deleted")) { closeSheet("#form"); closeSheet("#detail"); }
+        },
+      }, "Delete")));
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fields = {
+      listId: list.id,
+      name: $("#f-name").value.trim(),
+      flavor: $("#f-flavor").value.trim(),
+      vibe: list.hasVibe ? $("#f-vibe").value.trim() : "",
+      carbonated: hasCarb && form.querySelector("input[name=carb]:checked").value === "true",
+    };
+    if (!fields.name) { toast("Add a name."); return; }
+    const id = d ? d.id : newId();
+    if (!d) {
+      try {
+        const review = { by: readAnalyst(), rating: readRating(), date: $("#f-date").value, text: $("#f-text").value.trim(), at: Date.now() };
+        fields.createdAt = Date.now();
+        fields.reviews = { [newId()]: review };
+      } catch (e) { toast(e.message); return; }
+    }
+    lock(form, true);
+    const ok = await run(store.saveDrink(id, fields), d ? "Saved" : "Added");
+    lock(form, false);
+    if (ok) closeSheet("#form");
+  });
+  openSheet("#form", sheetHead(d ? "Edit details" : "New in " + list.name, "#form"), form);
+}
+
+function lock(form, on) {
+  for (const b of form.querySelectorAll("button")) b.disabled = on;
+}
+
+function openMenu() {
+  const nameIn = h("input", { type: "text", value: me.name, placeholder: "Example: Kenbo", maxlength: "20" });
+  nameIn.addEventListener("change", () => { me.name = nameIn.value.trim(); toast("Saved on this phone"); });
+  const listForm = h("form", { class: "form" },
+    field("New list name", h("input", { id: "l-name", type: "text", required: true, maxlength: "60", placeholder: "Example: Tacos" })),
+    h("label", { class: "check" }, h("input", { id: "l-carb", type: "checkbox" }), "Include a Carbonated yes/no"),
+    h("label", { class: "check" }, h("input", { id: "l-vibe", type: "checkbox" }), "Include a Vibe field"),
+    h("button", { class: "btn", type: "submit" }, "Add list"));
+  listForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const id = newId();
+    const fields = { name: $("#l-name").value.trim(), nameLabel: "Name", subLabel: "Notes", hasCarb: $("#l-carb").checked, hasVibe: $("#l-vibe").checked, order: Date.now() };
+    if (!fields.name) return;
+    if (await run(store.saveList(id, fields), "List added")) {
+      ui.listId = id; localStorage.setItem("dt-list", id);
+      closeSheet("#form"); renderHome();
+    }
+  });
+  openSheet("#form", sheetHead("Menu", "#form"),
+    h("div", { class: "form" },
+      field("Your name on this phone", nameIn),
+      h("hr"), listForm, h("hr"),
+      mode === "cloud"
+        ? h("button", { class: "btn", onclick: async () => { triedLink = true; closeSheet("#form"); await store.signOut(); } }, "Sign out")
+        : h("p", { class: "hint" }, "Preview mode. Changes stay on this device until the shared database is connected.")));
+}
+
+// ---------------------------------------------------------------- login
+function showLogin(show) {
+  $("#login").hidden = !show;
+  $("#main").hidden = show;
+}
+// The link each person gets ends in #k=<key>&me=<name>. The key signs the phone in, so nobody types a login.
+const linkParams = new URLSearchParams(location.hash.slice(1));
+const linkKey = linkParams.get("k") || "";
+if (linkParams.get("me") && !me.name) me.name = linkParams.get("me").slice(0, 20);
+let triedLink = false;
+
+async function signInWithKey(key, fromLink) {
+  try {
+    await store.signIn(key);
+  } catch (e) {
+    console.error(e);
+    showLogin(true);
+    toast(e && e.code === "auth/network-request-failed" ? "No connection. Try again."
+      : fromLink ? "This link did not work. Ask for a new one." : "That key did not work.");
+  }
+}
+function wireLogin() {
+  $("#login-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = $("#login-btn");
+    btn.disabled = true;
+    await signInWithKey($("#login-key").value.trim(), false);
+    btn.disabled = false;
+  });
+}
+
+// ---------------------------------------------------------------- start
+async function start() {
+  $("#search").addEventListener("input", (e) => { ui.query = e.target.value; renderHome(); });
+  $("#sort").value = ui.sort;
+  $("#sort").addEventListener("change", (e) => { ui.sort = e.target.value; localStorage.setItem("dt-sort", ui.sort); renderHome(); });
+  $("#fab").addEventListener("click", () => openDrinkForm(null));
+  $("#menu").addEventListener("click", openMenu);
+  $("#detail").addEventListener("close", () => { ui.openDrink = null; });
+  for (const dlg of document.querySelectorAll("dialog")) {
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  }
+  $("#demo-flag").hidden = mode !== "demo";
+  wireLogin();
+
+  try {
+    store = await openStore();
+  } catch (e) {
+    console.error(e);
+    $("#cards").replaceChildren(h("p", { class: "empty" }, "Could not connect to the database. Check the Firebase settings."));
+    return;
+  }
+  store.onAuth((user) => {
+    if (!user) {
+      data = { ready: false, lists: [], drinks: [] };
+      if (linkKey && !triedLink) { triedLink = true; signInWithKey(linkKey, true); return; }
+      showLogin(true);
+      return;
+    }
+    showLogin(false);
+    renderHome();
+    store.subscribe((snap) => {
+      data = snap;
+      renderHome();
+      renderDetail(false);
+    }, (err) => {
+      console.error(err);
+      $("#cards").replaceChildren(h("p", { class: "empty" },
+        err && err.code === "permission-denied"
+          ? "The database turned this phone away. Check the database rules."
+          : "Lost the connection to the database. Pull down to reload."));
+    });
+  });
+}
+start();

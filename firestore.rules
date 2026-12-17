@@ -1,0 +1,12 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Only the tracker's shared login can read or change anything.
+    function allowed() {
+      return request.auth != null
+        && request.auth.token.email == 'tracker@flavor-analysts.example';
+    }
+    match /lists/{id} { allow read, write: if allowed(); }
+    match /drinks/{id} { allow read, write: if allowed(); }
+  }
+}
