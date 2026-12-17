@@ -62,6 +62,17 @@ function entriesOf(d) {
     .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.at || 0) - (b.at || 0));
 }
 // Each analyst's most recent rating on a drink.
+// Each reviewer's most recent "would have again" answer on an item (true or false).
+function latestAgain(d) {
+  const out = new Map();
+  for (const e of entriesOf(d)) if (typeof e.again === "boolean") out.set(e.by, e.again);
+  return out;
+}
+// Books get their own wording.
+const AGAIN_WORDS = { list5: ["Would read again", "Would not read again"] };
+function againWords(list) {
+  return (list && AGAIN_WORDS[list.id]) || ["Would have again", "Would not have again"];
+}
 function latestRatings(d) {
   const out = new Map();
   for (const e of entriesOf(d)) if (typeof e.rating === "number") out.set(e.by, e.rating);
@@ -233,6 +244,7 @@ function renderHome() {
     const ratings = [...latestRatings(d)];
     const n = entriesOf(d).length;
     const g = ui.sort === "gap" ? gap(d) : null;
+    const again = latestAgain(d);
     return h("button", { class: "card", onclick: () => openDetail(d.id) },
       badge(average(d), "big", sc),
       h("div", { class: "card-body" },
@@ -240,7 +252,8 @@ function renderHome() {
         h("div", { class: "card-flavor" }, d.flavor),
         h("div", { class: "chips" },
           ui.sort === "gap" && h("span", { class: "chip gap" }, g == null ? "Waiting on a second rating" : "Apart by " + fmt(g)),
-          ratings.map(([who, r]) => h("span", { class: "chip" }, who, " ", h("b", { style: `color:${ratingColor(r, sc)}` }, fmt(r)))),
+          ratings.map(([who, r]) => h("span", { class: "chip" }, who, " ", h("b", { style: `color:${ratingColor(r, sc)}` }, fmt(r)),
+            again.has(who) && h("span", { class: again.get(who) ? "yes" : "no", title: againWords(list)[again.get(who) ? 0 : 1] }, again.get(who) ? " ✓" : " ✗"))),
           list.hasCarb !== false && h("span", { class: "chip dim" }, d.carbonated ? "Carbonated" : "Still"),
           hasWhere(list) && d.where && h("span", { class: "chip dim" }, d.where),
           n > 1 && h("span", { class: "chip dim" }, n + " entries"),
@@ -311,7 +324,8 @@ function renderDetail(fresh) {
       h("article", { class: "entry" },
         h("header", {},
           typeof e.rating === "number" ? badge(e.rating, "", scaleOf(list)) : h("span", { class: "badge note" }, "note"),
-          h("div", { class: "who" }, h("b", {}, e.by), h("span", {}, niceDate(e.date))),
+          h("div", { class: "who" }, h("b", {}, e.by), h("span", {}, niceDate(e.date)),
+            typeof e.again === "boolean" && h("span", { class: e.again ? "yes" : "no" }, (e.again ? "✓ " : "✗ ") + againWords(list)[e.again ? 0 : 1])),
           h("button", { class: "link", onclick: () => openEntryForm(d, e) }, "Edit")),
         h("p", {}, e.text)))));
   if (!fresh) dlg.scrollTop = keep;
@@ -378,6 +392,16 @@ function readRating(sc) {
   if (!(v >= sc[0] && v <= sc[1])) throw new Error(`Rating needs to be between ${sc[0]} and ${sc[1]}.`);
   return Math.round(v * 100) / 100;
 }
+function againField(value, list) {
+  const opt = (val, label) => h("label", { class: "seg" },
+    h("input", { type: "radio", name: "again", value: val, checked: String(value) === val || (val === "" && typeof value !== "boolean") }), h("span", {}, label));
+  return h("div", { class: "field" }, h("span", {}, againWords(list)[0] + "?"),
+    h("div", { class: "segs" }, opt("true", "Yes"), opt("false", "No"), opt("", "Skip")));
+}
+function readAgain() {
+  const v = document.querySelector("#form input[name=again]:checked").value;
+  return v === "" ? null : v === "true";
+}
 function field(label, input) {
   return h("label", { class: "field" }, h("span", {}, label), input);
 }
@@ -399,6 +423,7 @@ function openEntryForm(d, entry) {
   const form = h("form", { class: "form" },
     analystField(entry ? entry.by : me.name),
     ratingField(entry ? (typeof entry.rating === "number" ? entry.rating : null) : undefined, sc),
+    againField(entry ? entry.again : null, listOf(d)),
     field("Date", h("input", { id: "f-date", type: "date", value: entry ? entry.date : today(), required: true })),
     field("Comments", h("textarea", { id: "f-text", rows: "6", value: entry ? entry.text : "" })),
     h("div", { class: "row" },
@@ -414,9 +439,9 @@ function openEntryForm(d, entry) {
     ev.preventDefault();
     let review;
     try {
-      review = { by: readAnalyst(), rating: readRating(sc), date: $("#f-date").value, text: $("#f-text").value.trim(), at: entry ? entry.at || 1 : Date.now() };
+      review = { by: readAnalyst(), rating: readRating(sc), again: readAgain(), date: $("#f-date").value, text: $("#f-text").value.trim(), at: entry ? entry.at || 1 : Date.now() };
     } catch (e) { toast(e.message); return; }
-    if (review.rating == null && !review.text) { toast("Add a rating or a comment."); return; }
+    if (review.rating == null && review.again == null && !review.text) { toast("Add a rating or a comment."); return; }
     lock(form, true);
     const ok = await run(store.setReview(d.id, entry ? entry.id : newId(), review), "Saved");
     lock(form, false);
@@ -441,6 +466,7 @@ function openDrinkForm(d) {
       h("hr"),
       analystField(me.name),
       ratingField(undefined, scaleOf(list)),
+      againField(null, list),
       field("Date", h("input", { id: "f-date", type: "date", value: today(), required: true })),
       field("Comments", h("textarea", { id: "f-text", rows: "5" })),
       photoPicker(),
@@ -468,7 +494,7 @@ function openDrinkForm(d) {
     const id = d ? d.id : newId();
     if (!d) {
       try {
-        const review = { by: readAnalyst(), rating: readRating(scaleOf(list)), date: $("#f-date").value, text: $("#f-text").value.trim(), at: Date.now() };
+        const review = { by: readAnalyst(), rating: readRating(scaleOf(list)), again: readAgain(), date: $("#f-date").value, text: $("#f-text").value.trim(), at: Date.now() };
         fields.createdAt = Date.now();
         fields.reviews = { [newId()]: review };
       } catch (e) { toast(e.message); return; }

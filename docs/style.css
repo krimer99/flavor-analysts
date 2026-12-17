@@ -185,3 +185,6 @@ dialog.viewer .row { margin: 12px 0 0; }
 .pick .hint { flex: 1; text-transform: none; letter-spacing: 0; font-weight: 400; }
 .photo.add.picked { border-style: solid; border-color: var(--gold); }
 .chip.wrap { white-space: normal; overflow-wrap: anywhere; border-radius: 12px; }
+.yes { color: hsl(125 72% 48%); font-weight: 700; }
+.no { color: var(--danger); font-weight: 700; }
+.who .yes, .who .no { font-size: 13px; }
